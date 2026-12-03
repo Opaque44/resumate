@@ -1,0 +1,9 @@
+# Exclude local node dependencies, build outputs, and env files from Docker context
+node_modules/
+dist/
+.vite/
+.env
+.env.*
+!.env.example
+*.log
+.git/

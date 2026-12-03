@@ -1,0 +1,36 @@
+[project]
+name = "resumate-backend"
+version = "0.1.0"
+description = "Backend API for ResuMate, an AI-powered resume assistant."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi",
+    "groq",
+    "pydantic",
+    "pydantic-settings",
+    "pymupdf",
+    "python-multipart",
+    "uvicorn[standard]",
+]
+
+[dependency-groups]
+dev = [
+    "httpx",
+    "pytest",
+    "ruff",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "S"]
+ignore = ["S101", "B008", "E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S113"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,1 @@
+"""ResuMate FastAPI backend package."""
