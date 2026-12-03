@@ -4,11 +4,8 @@ import json
 import logging
 from collections.abc import Callable
 
-from pydantic import ValidationError
-
 from app.schemas.ats import AtsObjectiveAnalysis, AtsQualitativeFeedback
-from app.services.groq_client import GroqClient, GroqServiceError
-from app.services.resume_parser import _strip_json_code_fences
+from app.services.groq_client import GroqClient, request_validated_json_or_fallback
 from app.services.session_store import SessionContextSnapshot
 from app.utils.prompt_safety import (
     wrap_untrusted_resume_text,
@@ -71,36 +68,13 @@ def generate_qualitative_feedback(
         f"Resume Text:\n{wrap_untrusted_resume_text(session.extracted_text)}"
     )
 
-    try:
-        groq_client = groq_client_factory()
-        raw_response = groq_client.complete_json(
-            system_prompt=ATS_ADVISOR_SYSTEM_PROMPT,
-            user_prompt=user_prompt,
-            max_tokens=max_tokens,
-        )
-        cleaned_json = _strip_json_code_fences(raw_response)
-        parsed = json.loads(cleaned_json)
-        if not isinstance(parsed, dict):
-            raise ValueError("AI qualitative feedback must be a JSON object.")
-        feedback = AtsQualitativeFeedback.model_validate(parsed)
-        return feedback, "available", None
-    except GroqServiceError as exc:
-        logger.warning(
-            "ATS qualitative AI feedback unavailable (%s); returning deterministic analysis only.",
-            exc.status_code,
-        )
-        return (
-            None,
-            "unavailable",
-            f"AI qualitative feedback is currently unavailable ({exc.detail}). Showing deterministic objective checks only.",
-        )
-    except (json.JSONDecodeError, ValidationError, ValueError) as exc:
-        logger.warning(
-            "ATS qualitative AI feedback failed validation (%s); falling back to objective checks.",
-            type(exc).__name__,
-        )
-        return (
-            None,
-            "unavailable",
-            "AI qualitative feedback could not be validated cleanly. Showing deterministic objective checks only.",
-        )
+    return request_validated_json_or_fallback(
+        groq_client_factory=groq_client_factory,
+        system_prompt=ATS_ADVISOR_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        schema=AtsQualitativeFeedback,
+        max_tokens=max_tokens,
+        feature_name="AI qualitative feedback",
+        fallback_context="deterministic objective checks only",
+        caller_logger=logger,
+    )

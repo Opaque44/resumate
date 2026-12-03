@@ -68,10 +68,6 @@ export async function apiRequest(path, options = {}) {
   return payload;
 }
 
-export function checkBackendHealth() {
-  return apiRequest("/api/health", { method: "GET" });
-}
-
 export function uploadResume(file) {
   const formData = new FormData();
   formData.append("file", file);

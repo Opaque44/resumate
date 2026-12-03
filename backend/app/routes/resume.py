@@ -4,6 +4,7 @@ import logging
 from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from app.config import Settings, get_settings
 from app.schemas.resume import ResumeUploadResponse, SessionDeleteResponse
@@ -74,14 +75,16 @@ async def upload_resume(
             upload_file=file,
             max_size_bytes=settings.max_upload_size_bytes,
         )
-        extraction = extract_text_from_pdf(
+        extraction = await run_in_threadpool(
+            extract_text_from_pdf,
             pdf_bytes,
             max_pages=settings.max_pdf_pages,
             max_extracted_chars=settings.max_extracted_chars,
         )
         session_store.ensure_capacity()
         groq_client = groq_client_factory()
-        structured_resume = parse_resume_text(
+        structured_resume = await run_in_threadpool(
+            parse_resume_text,
             extracted_text=extraction.text,
             groq_client=groq_client,
             max_tokens=settings.groq_max_tokens_parse,

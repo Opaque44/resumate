@@ -5,6 +5,9 @@ import {
   matchJobDescription,
 } from "../services/api";
 
+export const MIN_JOB_DESCRIPTION_CHARS = 20;
+export const MAX_JOB_DESCRIPTION_CHARS = 15000;
+
 const INITIAL_JOB_MATCH_FORM = {
   jobTitle: "",
   companyName: "",
@@ -126,6 +129,18 @@ export function ResumeSessionProvider({ children }) {
       const trimmedDesc = jobMatchForm.jobDescription.trim();
       if (!trimmedDesc) {
         setJobMatchError("Please paste a job description to analyze.");
+        return null;
+      }
+      if (trimmedDesc.length < MIN_JOB_DESCRIPTION_CHARS) {
+        setJobMatchError(
+          `Please provide a more complete job description (at least ${MIN_JOB_DESCRIPTION_CHARS} characters).`
+        );
+        return null;
+      }
+      if (trimmedDesc.length > MAX_JOB_DESCRIPTION_CHARS) {
+        setJobMatchError(
+          `Job description exceeds the maximum allowed length of ${MAX_JOB_DESCRIPTION_CHARS.toLocaleString()} characters.`
+        );
         return null;
       }
 

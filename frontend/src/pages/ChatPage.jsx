@@ -54,7 +54,7 @@ export default function ChatPage() {
 
   const handleSendQuestion = async (questionText) => {
     const trimmed = questionText.trim();
-    if (!trimmed || isSending || sessionExpired) return;
+    if (!trimmed || !sessionId || isSending || sessionExpired) return;
 
     setChatError(null);
     appendChatMessage({ role: "user", content: trimmed });
@@ -149,7 +149,8 @@ export default function ChatPage() {
 
         <ChatInput
           onSend={handleSendQuestion}
-          disabled={isSending || sessionExpired}
+          disabled={sessionExpired}
+          isSending={isSending}
         />
       </section>
     </div>

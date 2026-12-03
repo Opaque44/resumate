@@ -1,16 +1,23 @@
 """Tests for Phase 4 PDF upload validation and PyMuPDF text extraction."""
 
+import asyncio
 import json
 import logging
+import threading
 from types import SimpleNamespace
 
+import httpx
 import pymupdf
+from fastapi.concurrency import run_in_threadpool as real_run_in_threadpool
 from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from app.routes import resume as resume_routes
 from app.routes.resume import get_groq_client_factory
 from app.services.groq_client import GroqClient
+from app.services.pdf_extractor import extract_text_from_pdf
+from app.services.resume_parser import parse_resume_text
 
 
 def _build_pdf_bytes(
@@ -239,3 +246,129 @@ def test_pdf_without_extractable_text_is_rejected() -> None:
 
     assert response.status_code == 422
     assert "no extractable text" in response.json()["detail"].lower()
+
+
+def _minimal_structured_payload(name: str = "Threadpool Candidate") -> dict:
+    return {
+        "personal_info": {
+            "name": name,
+            "email": "candidate@example.com",
+            "phone": None,
+            "location": None,
+            "professional_summary": None,
+        },
+        "skills": {
+            "general_skills": [],
+            "programming_languages": ["Python"],
+            "frameworks_and_tools": [],
+        },
+        "education": [],
+        "work_experience": [],
+        "projects": [],
+        "certifications": [],
+    }
+
+
+def test_upload_invokes_run_in_threadpool_for_extract_and_parse(monkeypatch) -> None:
+    """Upload endpoint offloads both PDF extraction and Groq parsing via run_in_threadpool."""
+    offloaded_funcs: list[object] = []
+
+    async def _recording_threadpool(func, *args, **kwargs):
+        offloaded_funcs.append(func)
+        return await real_run_in_threadpool(func, *args, **kwargs)
+
+    monkeypatch.setattr(resume_routes, "run_in_threadpool", _recording_threadpool)
+
+    pdf_bytes = _build_pdf_bytes(["Threadpool Candidate\nPython Developer"])
+    app = create_app()
+    app.dependency_overrides[get_groq_client_factory] = lambda: (
+        lambda: GroqClient(
+            api_key="mock-key",
+            model="mock-model",
+            sdk_client=_FakeGroqSdk(_minimal_structured_payload()),
+        )
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/resume/upload",
+            files={"file": ("threadpool.pdf", pdf_bytes, "application/pdf")},
+        )
+
+    assert response.status_code == 200
+    assert offloaded_funcs == [extract_text_from_pdf, parse_resume_text]
+
+
+def test_upload_does_not_block_event_loop_during_slow_groq_parse() -> None:
+    """Slow synchronous Groq parsing runs on a worker thread so concurrent requests proceed."""
+    started_event = threading.Event()
+    release_event = threading.Event()
+    worker_thread_ids: list[int] = []
+    event_loop_thread_ids: list[int] = []
+
+    class _SlowCompletions:
+        def create(self, **kwargs):
+            worker_thread_ids.append(threading.get_ident())
+            started_event.set()
+            assert release_event.wait(timeout=5.0)
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=json.dumps(_minimal_structured_payload())
+                        )
+                    )
+                ]
+            )
+
+    slow_sdk = SimpleNamespace(chat=SimpleNamespace(completions=_SlowCompletions()))
+    pdf_bytes = _build_pdf_bytes(["Threadpool Candidate\nPython Developer"])
+
+    app = create_app()
+    app.dependency_overrides[get_groq_client_factory] = lambda: (
+        lambda: GroqClient(
+            api_key="mock-key",
+            model="mock-model",
+            sdk_client=slow_sdk,
+        )
+    )
+
+    async def _run_concurrent_check() -> None:
+        event_loop_thread_ids.append(threading.get_ident())
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+        ) as client:
+            upload_task = asyncio.create_task(
+                client.post(
+                    "/api/resume/upload",
+                    files={"file": ("concurrent.pdf", pdf_bytes, "application/pdf")},
+                )
+            )
+
+            # Polling asynchronously succeeds only if the event loop stays responsive.
+            for _ in range(200):
+                if started_event.is_set():
+                    break
+                await asyncio.sleep(0.01)
+
+            assert started_event.is_set(), "Background upload never reached Groq parse."
+
+            try:
+                health_response = await asyncio.wait_for(
+                    client.get("/api/health"),
+                    timeout=1.0,
+                )
+                assert health_response.status_code == 200
+                assert health_response.json()["status"] == "ok"
+            finally:
+                release_event.set()
+
+            upload_response = await asyncio.wait_for(upload_task, timeout=5.0)
+            assert upload_response.status_code == 200
+            assert upload_response.json()["success"] is True
+
+    asyncio.run(_run_concurrent_check())
+    assert len(worker_thread_ids) == 1
+    assert worker_thread_ids[0] != event_loop_thread_ids[0]

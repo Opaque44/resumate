@@ -1,8 +1,8 @@
 """Health check endpoint router."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Request
 
-from app.config import Settings, get_settings
+from app.config import get_settings
 from app.schemas.common import HealthResponse
 
 router = APIRouter(prefix="/api", tags=["health"])
@@ -13,8 +13,9 @@ router = APIRouter(prefix="/api", tags=["health"])
     response_model=HealthResponse,
     summary="Check backend health",
 )
-def health_check(settings: Settings = Depends(get_settings)) -> HealthResponse:
+def health_check(request: Request) -> HealthResponse:
     """Return a minimal status response confirming the backend is running."""
+    settings = getattr(request.app.state, "settings", None) or get_settings()
     return HealthResponse(
         status="ok",
         service=settings.app_name,

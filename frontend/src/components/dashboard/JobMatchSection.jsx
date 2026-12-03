@@ -1,4 +1,8 @@
 import {
+  MAX_JOB_DESCRIPTION_CHARS,
+  MIN_JOB_DESCRIPTION_CHARS,
+} from "../../context/ResumeSessionContext";
+import {
   AlertCircleIcon,
   BriefcaseIcon,
   CheckCircleIcon,
@@ -104,7 +108,6 @@ export default function JobMatchSection({
   };
 
   const trimmedLength = form.jobDescription.trim().length;
-  const canSubmit = !isLoading && trimmedLength >= 20;
 
   const exactMatches = result?.skills_comparison?.exact_matches || [];
   const partialMatches = result?.skills_comparison?.partial_matches || [];
@@ -177,7 +180,8 @@ export default function JobMatchSection({
                 Job Description <span className="jm-required">*</span>
               </label>
               <span className="jm-char-count">
-                {form.jobDescription.length.toLocaleString()} / 15,000 chars
+                {form.jobDescription.length.toLocaleString()} /{" "}
+                {MAX_JOB_DESCRIPTION_CHARS.toLocaleString()} chars
               </span>
             </div>
             <textarea
@@ -185,16 +189,16 @@ export default function JobMatchSection({
               className="jm-textarea"
               rows={7}
               placeholder="Paste the job description here (requirements, responsibilities, preferred skills, education)..."
-              maxLength={15000}
+              maxLength={MAX_JOB_DESCRIPTION_CHARS}
               value={form.jobDescription}
               disabled={isLoading}
               onChange={(event) =>
                 onFormChange((prev) => ({ ...prev, jobDescription: event.target.value }))
               }
             />
-            {trimmedLength > 0 && trimmedLength < 20 && (
+            {trimmedLength > 0 && trimmedLength < MIN_JOB_DESCRIPTION_CHARS && (
               <p className="jm-field-hint">
-                Enter at least 20 characters so the matcher can analyze the job posting.
+                Enter at least {MIN_JOB_DESCRIPTION_CHARS} characters so the matcher can analyze the job posting.
               </p>
             )}
           </div>
@@ -203,7 +207,7 @@ export default function JobMatchSection({
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={!canSubmit}
+              disabled={isLoading}
             >
               <TargetIcon size={16} />
               <span>{isLoading ? "Analyzing Match..." : "Analyze Match"}</span>

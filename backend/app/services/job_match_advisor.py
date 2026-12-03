@@ -4,11 +4,8 @@ import json
 import logging
 from collections.abc import Callable
 
-from pydantic import ValidationError
-
 from app.schemas.job_match import JobMatchAiInsights
-from app.services.groq_client import GroqClient, GroqServiceError
-from app.services.resume_parser import _strip_json_code_fences
+from app.services.groq_client import GroqClient, request_validated_json_or_fallback
 from app.services.session_store import SessionContextSnapshot
 from app.utils.prompt_safety import (
     wrap_untrusted_job_description,
@@ -94,36 +91,13 @@ def generate_job_match_insights(
         f"Resume Text:\n{wrap_untrusted_resume_text(session.extracted_text)}"
     )
 
-    try:
-        groq_client = groq_client_factory()
-        raw_response = groq_client.complete_json(
-            system_prompt=JOB_MATCH_ADVISOR_SYSTEM_PROMPT,
-            user_prompt=user_prompt,
-            max_tokens=max_tokens,
-        )
-        cleaned_json = _strip_json_code_fences(raw_response)
-        parsed = json.loads(cleaned_json)
-        if not isinstance(parsed, dict):
-            raise ValueError("AI job match insights must be a JSON object.")
-        insights = JobMatchAiInsights.model_validate(parsed)
-        return insights, "available", None
-    except GroqServiceError as exc:
-        logger.warning(
-            "Job match AI insights unavailable (%s); returning deterministic comparison only.",
-            exc.status_code,
-        )
-        return (
-            None,
-            "unavailable",
-            f"AI qualitative interpretation is currently unavailable ({exc.detail}). Showing deterministic comparison only.",
-        )
-    except (json.JSONDecodeError, ValidationError, ValueError) as exc:
-        logger.warning(
-            "Job match AI insights failed validation (%s); falling back to deterministic comparison.",
-            type(exc).__name__,
-        )
-        return (
-            None,
-            "unavailable",
-            "AI qualitative interpretation could not be validated cleanly. Showing deterministic comparison only.",
-        )
+    return request_validated_json_or_fallback(
+        groq_client_factory=groq_client_factory,
+        system_prompt=JOB_MATCH_ADVISOR_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        schema=JobMatchAiInsights,
+        max_tokens=max_tokens,
+        feature_name="AI qualitative interpretation",
+        fallback_context="deterministic comparison only",
+        caller_logger=logger,
+    )

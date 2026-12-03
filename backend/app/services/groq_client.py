@@ -1,9 +1,13 @@
 """Groq API client wrapper with safe configuration checks and error mapping."""
 
 import logging
+from collections.abc import Callable
 
 import groq
 from fastapi import status
+from pydantic import BaseModel
+
+from app.utils.llm_json import LlmJsonValidationError, parse_and_validate_json
 
 logger = logging.getLogger(__name__)
 
@@ -161,4 +165,51 @@ class GroqClient:
             temperature=0.2,
             response_format=None,
             max_tokens=max_tokens,
+        )
+
+
+def request_validated_json_or_fallback[ModelT: BaseModel](
+    *,
+    groq_client_factory: Callable[[], GroqClient],
+    system_prompt: str,
+    user_prompt: str,
+    schema: type[ModelT],
+    max_tokens: int,
+    feature_name: str,
+    fallback_context: str,
+    caller_logger: logging.Logger,
+) -> tuple[ModelT | None, str, str | None]:
+    """Request and validate optional Groq JSON insights, falling back cleanly on failure."""
+    try:
+        groq_client = groq_client_factory()
+        raw_response = groq_client.complete_json(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            max_tokens=max_tokens,
+        )
+        validated = parse_and_validate_json(raw_response, schema)
+        return validated, "available", None
+    except GroqServiceError as exc:
+        caller_logger.warning(
+            "%s unavailable (%s); returning %s.",
+            feature_name,
+            exc.status_code,
+            fallback_context,
+        )
+        return (
+            None,
+            "unavailable",
+            f"{feature_name} is currently unavailable ({exc.detail}). Showing {fallback_context}.",
+        )
+    except LlmJsonValidationError as exc:
+        caller_logger.warning(
+            "%s failed validation (%s); falling back to %s.",
+            feature_name,
+            exc.cause_name,
+            fallback_context,
+        )
+        return (
+            None,
+            "unavailable",
+            f"{feature_name} could not be validated cleanly. Showing {fallback_context}.",
         )

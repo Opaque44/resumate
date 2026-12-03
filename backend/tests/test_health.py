@@ -69,3 +69,18 @@ def test_not_found_returns_consistent_error_payload() -> None:
         "detail": "Not Found",
         "error_code": "http_404",
     }
+
+
+def test_health_endpoint_reports_configured_environment_override() -> None:
+    """GET /api/health reflects the app's configured runtime environment settings."""
+    settings = Settings(app_name="ResuMate API", app_env="production")
+    app = create_app(settings_override=settings)
+    with TestClient(app) as client:
+        response = client.get("/api/health")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "service": "ResuMate API",
+        "environment": "production",
+    }

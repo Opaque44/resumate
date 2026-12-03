@@ -1,13 +1,12 @@
 """Structured resume parsing service powered by Groq and Pydantic."""
 
-import json
 import logging
 
 from fastapi import status
-from pydantic import ValidationError
 
 from app.schemas.resume import ResumeData
 from app.services.groq_client import GroqClient
+from app.utils.llm_json import LlmJsonValidationError, parse_and_validate_json
 from app.utils.prompt_safety import wrap_untrusted_resume_text
 
 logger = logging.getLogger(__name__)
@@ -80,19 +79,6 @@ class ResumeParsingError(Exception):
         self.status_code = status_code
 
 
-def _strip_json_code_fences(raw_text: str) -> str:
-    """Remove optional markdown code fences around JSON output."""
-    text = raw_text.strip()
-    if text.startswith("```"):
-        lines = text.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        text = "\n".join(lines).strip()
-    return text
-
-
 def parse_resume_text(
     extracted_text: str,
     groq_client: GroqClient,
@@ -112,30 +98,24 @@ def parse_resume_text(
         max_tokens=max_tokens,
     )
 
-    cleaned_json = _strip_json_code_fences(raw_response)
-
     try:
-        parsed_payload = json.loads(cleaned_json)
-    except json.JSONDecodeError as exc:
-        logger.warning("Resume parser received invalid JSON from AI service.")
-        raise ResumeParsingError(
-            "AI service returned malformed JSON while parsing the resume.",
-            status_code=status.HTTP_502_BAD_GATEWAY,
-        ) from exc
-
-    if not isinstance(parsed_payload, dict):
-        logger.warning("Resume parser received non-object JSON payload.")
-        raise ResumeParsingError(
-            "AI service returned an unexpected JSON structure.",
-            status_code=status.HTTP_502_BAD_GATEWAY,
-        )
-
-    try:
-        return ResumeData.model_validate(parsed_payload)
-    except ValidationError as exc:
+        return parse_and_validate_json(raw_response, ResumeData)
+    except LlmJsonValidationError as exc:
+        if exc.reason == "malformed_json":
+            logger.warning("Resume parser received invalid JSON from AI service.")
+            raise ResumeParsingError(
+                "AI service returned malformed JSON while parsing the resume.",
+                status_code=status.HTTP_502_BAD_GATEWAY,
+            ) from exc
+        if exc.reason == "unexpected_structure":
+            logger.warning("Resume parser received non-object JSON payload.")
+            raise ResumeParsingError(
+                "AI service returned an unexpected JSON structure.",
+                status_code=status.HTTP_502_BAD_GATEWAY,
+            ) from exc
         logger.warning(
             "Structured resume failed Pydantic validation (%d errors).",
-            exc.error_count(),
+            exc.error_count or 0,
         )
         raise ResumeParsingError(
             "AI service response did not match the expected resume schema.",
